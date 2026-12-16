@@ -1,5 +1,5 @@
 use core::{iter::once, time::Duration};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::TexturesDelta;
 use egui_wgpu::{RenderState, ScreenDescriptor, WgpuSetup, wgpu};
@@ -58,12 +58,23 @@ pub fn default_wgpu_setup() -> egui_wgpu::WgpuSetup {
     egui_wgpu::WgpuSetup::CreateNew(setup)
 }
 
+/// Held while a wgpu instance is made: some Vulkan drivers (NVIDIA's on Linux) crash when
+/// instances are made on several threads at once, as tests running in parallel do, each harness
+/// making its own renderer. Only the instance is made one at a time; each renderer keeps its own
+/// instance, adapter and device (sharing a GL backend's device across threads fails).
+static INSTANCE_CREATION: Mutex<()> = Mutex::new(());
+
 pub fn create_render_state(
     setup: WgpuSetup,
     options: egui_wgpu::RendererOptions,
 ) -> egui_wgpu::RenderState {
     // No display handle needed for headless testing — we don't present to a window.
-    let instance = pollster::block_on(setup.new_instance());
+    let instance = {
+        let _creating = INSTANCE_CREATION
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        pollster::block_on(setup.new_instance())
+    };
 
     pollster::block_on(egui_wgpu::RenderState::create(
         &egui_wgpu::WgpuConfiguration {
