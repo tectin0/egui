@@ -427,6 +427,16 @@ impl<'a> Popup<'a> {
         self
     }
 
+    /// As wide as `response`'s widget is shown: the popup is laid out on the screen, the widget
+    /// in its own layer, which a [`crate::Scene`] may have scaled.
+    pub fn width_of(self, response: &Response) -> Self {
+        let to_global = response
+            .ctx
+            .layer_transform_to_global(response.layer_id)
+            .unwrap_or_default();
+        self.width((to_global * response.rect).width())
+    }
+
     /// Force the popup's underlying [`Area`] to run an invisible sizing pass.
     ///
     /// Popups automatically run a sizing pass when they open or reopen. Set this to `true` for

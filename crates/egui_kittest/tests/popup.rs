@@ -1,6 +1,7 @@
 use egui::{
-    Align, Layout, Modifiers, PointerButton, Popup, PopupCloseBehavior, Pos2, Sense,
-    SetOpenCommand, Vec2,
+    Align, ComboBox, CompletionPopup, Id, Layout, Modifiers, PointerButton, Popup,
+    PopupCloseBehavior, Pos2, Rect, Response, Scene, Sense, SetOpenCommand, Suggestion, TextEdit,
+    Ui, Vec2,
 };
 use egui_kittest::Harness;
 use kittest::Queryable as _;
@@ -344,5 +345,111 @@ fn popup_stays_open_when_dragging_outside() {
     assert!(
         harness.query_by_label(POPUP_CONTENT).is_some(),
         "dragging outside the popup should not close it"
+    );
+}
+
+/// Where a widget in a [`Scene`] is shown, and the id of its popup.
+struct Shown {
+    widget: Rect,
+    popup_id: Id,
+}
+
+/// `widget` in a [`Scene`] showing twice its size in the harness (a zoom of about 0.5, less the
+/// scene's margin), opened with `open`, and the rects its widget and its popup are shown at.
+fn shown_in_a_zoomed_scene(
+    widget: impl Fn(&mut Ui) -> (Response, Id) + 'static,
+    open: impl FnOnce(&mut Harness<'static, Shown>),
+) -> (Rect, Rect) {
+    let mut scene_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+    let mut harness = Harness::builder()
+        .with_size(Vec2::new(400.0, 300.0))
+        .build_ui_state(
+            move |ui, shown: &mut Shown| {
+                Scene::new()
+                    .zoom_range(0.1..=1.0)
+                    .show(ui, &mut scene_rect, |ui| {
+                        let (response, popup_id) = widget(ui);
+                        let to_global = ui
+                            .layer_transform_to_global(response.layer_id)
+                            .unwrap_or_default();
+                        shown.widget = to_global * response.rect;
+                        shown.popup_id = popup_id;
+                    });
+            },
+            Shown {
+                widget: Rect::NOTHING,
+                popup_id: Id::NULL,
+            },
+        );
+
+    harness.run();
+    open(&mut harness);
+    harness.run();
+
+    let popup = harness
+        .ctx
+        .memory(|memory| memory.area_rect(harness.state().popup_id))
+        .expect("the popup is open");
+    let widget = harness.state().widget;
+
+    assert!(
+        widget.width() < 150.0,
+        "the widget is shown at about half its width: {widget:?}"
+    );
+    (widget, popup)
+}
+
+/// A combo box in a zoomed [`Scene`] opens its list as wide as the box is shown, not as wide as
+/// it is in the scene's units.
+#[test]
+fn combo_box_in_a_zoomed_scene_opens_as_wide_as_it_is_shown() {
+    let (button, list) = shown_in_a_zoomed_scene(
+        |ui| {
+            let response = ComboBox::from_id_salt("combo")
+                .width(200.0)
+                .selected_text("Choose")
+                .show_ui(ui, |ui| {
+                    _ = ui.selectable_label(false, "Item");
+                })
+                .response
+                .accessible_name("Combo");
+            let popup_id = response.id.with("popup");
+            (response, popup_id)
+        },
+        |harness| Popup::open_id(&harness.ctx, harness.state().popup_id),
+    );
+
+    assert!(
+        (list.width() - button.width()).abs() < 1.0,
+        "the list ({list:?}) is as wide as the box is shown ({button:?})"
+    );
+}
+
+/// A text edit in a zoomed [`Scene`] opens its completions as wide as it is shown, not as wide as
+/// it is in the scene's units.
+#[test]
+fn completions_in_a_zoomed_scene_open_as_wide_as_their_text_edit_is_shown() {
+    let id = Id::unique("completion");
+    let (text_edit, completions) = shown_in_a_zoomed_scene(
+        move |ui| {
+            let mut text = String::from("it");
+            let output = CompletionPopup::new(id).show(
+                ui,
+                TextEdit::singleline(&mut text)
+                    .desired_width(200.0)
+                    .hint_text("Word"),
+                |_| vec![Suggestion::new("item")],
+            );
+            (
+                output.text_edit.response.response,
+                id.with("completion_popup"),
+            )
+        },
+        |harness| harness.ctx.memory_mut(|memory| memory.request_focus(id)),
+    );
+
+    assert!(
+        (completions.width() - text_edit.width()).abs() < 1.0,
+        "the completions ({completions:?}) are as wide as the text edit is shown ({text_edit:?})"
     );
 }

@@ -341,7 +341,7 @@ impl<'a> CompletionPopup<'a> {
             .open(is_open)
             .align(align)
             .align_alternatives(&[align.flipped_y()])
-            .width(response.rect.width())
+            .width_of(&response)
             .show(|ui| {
                 ScrollArea::vertical()
                     .max_height(max_height)

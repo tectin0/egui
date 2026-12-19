@@ -445,7 +445,7 @@ fn combo_box_dyn<'c, R>(
 
     let inner = Popup::menu(&button_response)
         .id(popup_id)
-        .width(button_response.rect.width())
+        .width_of(&button_response)
         .close_behavior(close_behavior)
         .style(popup_style)
         .show(|ui| {
